@@ -112,14 +112,36 @@ const Dashboard = () => {
   }, [user, socket]); // Dependencies: This effect runs whenever `user` or `socket` changes.
 
 
+  // Cross-browser helper to obtain user media with clear errors
+  const getUserMediaSafe = async (constraints) => {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    const media = nav?.mediaDevices;
+
+    // Fallbacks for older browsers
+    const legacyGetUserMedia = nav && (nav.getUserMedia || nav.webkitGetUserMedia || nav.mozGetUserMedia);
+
+    if (!media && !legacyGetUserMedia) {
+      throw new Error('MediaDevices API not available. Use HTTPS and allow camera/microphone permissions, or run in a supported browser.');
+    }
+
+    if (media?.getUserMedia) {
+      return media.getUserMedia(constraints);
+    }
+
+    // Promisify legacy API
+    return new Promise((resolve, reject) => {
+      legacyGetUserMedia.call(nav, constraints, resolve, reject);
+    });
+  };
+
   const startCall = async () => {
     try {
       // ✅ Request access to the user's media devices (camera & microphone)
-      const currentStream = await navigator.mediaDevices.getUserMedia({
-        video: true, // Enable video
+      const currentStream = await getUserMediaSafe({
+        video: true,
         audio: {
-          echoCancellation: true, // ✅ Reduce echo in audio
-          noiseSuppression: true  // ✅ Reduce background noise
+          echoCancellation: true,
+          noiseSuppression: true
         }
       });
       // ✅ Store the stream in state so it can be used later
@@ -139,44 +161,44 @@ const Dashboard = () => {
       setSelectedUser(modalUser._id);
       // ✅ Create a new Peer connection (WebRTC) as the call initiator
       const peer = new Peer({
-        initiator: true, // ✅ This user starts the call
-        trickle: false,  // ✅ Prevents trickling of ICE candidates, ensuring a single signal exchange
-        stream: currentStream // ✅ Attach the local media stream
+        initiator: true,
+        trickle: false,
+        stream: currentStream
       });
       // ✅ Handle the "signal" event (this occurs when the WebRTC handshake is initiated)
       peer.on("signal", (data) => {
-        // ✅ Emit a "callToUser" event to the server with necessary call details
         socket.emit("callToUser", {
-          callToUserId: modalUser._id, // ✅ ID of the user being called
-          signalData: data, // ✅ WebRTC signal data required for establishing connection
-          from: me, // ✅ ID of the caller
-          name: user.username, // ✅ Caller’s name
-          email: user.email, // ✅ Caller’s email
-          profilepic: user.profilepic, // ✅ Caller’s profile picture
+          callToUserId: modalUser._id,
+          signalData: data,
+          from: me,
+          name: user.username,
+          email: user.email,
+          profilepic: user.profilepic,
         });
       });
       // ✅ Handle the "stream" event (this is triggered when the remote user's media stream is received)
       peer.on("stream", (remoteStream) => {
         if (reciverVideo.current) {
-          reciverVideo.current.srcObject = remoteStream; // ✅ Assign remote stream to video element
-          reciverVideo.current.muted = false; // ✅ Ensure audio from the remote user is not muted
-          reciverVideo.current.volume = 1.0; // ✅ Set volume to normal level
+          reciverVideo.current.srcObject = remoteStream;
+          reciverVideo.current.muted = false;
+          reciverVideo.current.volume = 1.0;
         }
       });
       // ✅ Listen for "callAccepted" event from the server (when the recipient accepts the call)
       socket.once("callAccepted", (data) => {
         setCallRejectedPopUp(false);
-        setCallAccepted(true); // ✅ Mark call as accepted
-        setCallerWating(false);//reciver join the call
-        setCaller(data.from); // ✅ Store caller's ID
-        peer.signal(data.signal); // ✅ Pass the received WebRTC signal to establish the connection
+        setCallAccepted(true);
+        setCallerWating(false);
+        setCaller(data.from);
+        peer.signal(data.signal);
       });
       // ✅ Store the peer connection reference to manage later (like ending the call)
       connectionRef.current = peer;
       // ✅ Close the user detail modal after initiating the call
       setShowUserDetailModal(false);
     } catch (error) {
-      console.error("Error accessing media devices:", error); // ✅ Handle permission errors or device access failures
+      alert(error?.message || 'Unable to access camera/microphone. Check permissions and HTTPS.');
+      console.error("Error accessing media devices:", error);
     }
   };
 
@@ -185,11 +207,11 @@ const Dashboard = () => {
     ringtone.stop();
     try {
       // ✅ Request access to the user's media devices (camera & microphone)
-      const currentStream = await navigator.mediaDevices.getUserMedia({
-        video: true, // Enable video
+      const currentStream = await getUserMediaSafe({
+        video: true,
         audio: {
-          echoCancellation: true, // ✅ Reduce echo in audio
-          noiseSuppression: true  // ✅ Reduce background noise
+          echoCancellation: true,
+          noiseSuppression: true
         }
       });
 
@@ -205,34 +227,33 @@ const Dashboard = () => {
       currentStream.getAudioTracks().forEach(track => (track.enabled = true));
 
       // ✅ Update call state
-      setCallAccepted(true); // ✅ Mark call as accepted
-      setReciveCall(true); // ✅ Indicate that the user has received the call
-      setCallerWating(false);//reciver join the call
-      setIsSidebarOpen(false); // ✅ Close the sidebar (if open)
+      setCallAccepted(true);
+      setReciveCall(true);
+      setCallerWating(false);
+      setIsSidebarOpen(false);
 
       // ✅ Create a new Peer connection as the receiver (not the initiator)
       const peer = new Peer({
-        initiator: false, // ✅ This user is NOT the call initiator
-        trickle: false, // ✅ Prevents trickling of ICE candidates, ensuring a single signal exchange
-        stream: currentStream // ✅ Attach the local media stream
+        initiator: false,
+        trickle: false,
+        stream: currentStream
       });
 
       // ✅ Handle the "signal" event (this occurs when the WebRTC handshake is completed)
       peer.on("signal", (data) => {
-        // ✅ Emit an "answeredCall" event to the server with necessary response details
         socket.emit("answeredCall", {
-          signal: data, // ✅ WebRTC signal data required for establishing connection
-          from: me, // ✅ ID of the receiver (this user)
-          to: caller.from, // ✅ ID of the caller
+          signal: data,
+          from: me,
+          to: caller.from,
         });
       });
 
       // ✅ Handle the "stream" event (this is triggered when the remote user's media stream is received)
       peer.on("stream", (remoteStream) => {
         if (reciverVideo.current) {
-          reciverVideo.current.srcObject = remoteStream; // ✅ Assign remote stream to video element
-          reciverVideo.current.muted = false; // ✅ Ensure audio from the remote user is not muted
-          reciverVideo.current.volume = 1.0; // ✅ Set volume to normal level
+          reciverVideo.current.srcObject = remoteStream;
+          reciverVideo.current.muted = false;
+          reciverVideo.current.volume = 1.0;
         }
       });
 
@@ -242,7 +263,8 @@ const Dashboard = () => {
       // ✅ Store the peer connection reference to manage later (like ending the call)
       connectionRef.current = peer;
     } catch (error) {
-      console.error("Error accessing media devices:", error); // ✅ Handle permission errors or device access failures
+      alert(error?.message || 'Unable to access camera/microphone. Check permissions and HTTPS.');
+      console.error("Error accessing media devices:", error);
     }
   };
 
